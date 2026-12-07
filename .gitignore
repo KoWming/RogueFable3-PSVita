@@ -1,0 +1,32 @@
+# OS & Editor junk
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+*.swp
+*~
+.vscode/
+.idea/
+
+# Build directories & outputs
+build/
+build-*/
+dist/
+port/build/
+port/build-*/
+artifacts/
+tools/
+
+# Generated embedded JS headers
+port/app/js_includes.h
+port/app/game_scripts.h
+
+# Packaged Vita binaries & runtime local data
+*.vpk
+*.vpk.sha256
+*.self
+*.velf
+*.sfo
+jsbc.bin
+save_*.dat
+ux0:*/

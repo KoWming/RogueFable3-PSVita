@@ -1,0 +1,205 @@
+name: Build and Release PS Vita VPK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "VERSION"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "发布版本号（留空则读取仓库根目录 VERSION 文件，例如 1.0.0）"
+        required: false
+        default: ""
+      publish_release:
+        description: "是否自动创建/更新 GitHub Release"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-vpk-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build PS Vita VPK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve Release Version
+        id: meta
+        run: |
+          set -euo pipefail
+          RAW_VER=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+            RAW_VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          elif [ -f VERSION ]; then
+            RAW_VER="$(head -n 1 VERSION | tr -d '[:space:]')"
+          else
+            echo "::error::无法解析版本号：未找到 VERSION 文件且非 v* 标签触发"
+            exit 1
+          fi
+
+          VER="${RAW_VER#v}"
+          VER="${VER#V}"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::版本号格式无效: '$RAW_VER'（示例: 1.0.0）"
+            exit 1
+          fi
+
+          # Sync VERSION file in workspace so CMake param.sfo APP_VER matches tag/input version
+          printf '%s\n' "$VER" > VERSION
+
+          TAG="v${VER}"
+          VPK_NAME="RogueFable3-PSVita-${TAG}.vpk"
+
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "vpk_name=${VPK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Release Version: ${VER} (Tag: ${TAG}, Package: ${VPK_NAME})"
+
+      - name: Setup Node.js for Regression Tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Host JS & GXM Regression Tests
+        run: |
+          set -euo pipefail
+          node port/tests/test_gameplay_perf.cjs
+          gcc -std=c11 -O2 -Wall -Wextra \
+            -DRF3_VITA2D_GXM_WRAP_TEST=1 \
+            -Iport/tests/vita2d_gxm_stubs \
+            -Iport/runtime \
+            port/tests/test_vita2d_gxm_recovery.c \
+            port/runtime/render_vita2d.c \
+            port/runtime/rf3_font.c \
+            port/runtime/rf3_profile.c \
+            -lm -o /tmp/test_vita2d_gxm_recovery
+          /tmp/test_vita2d_gxm_recovery
+
+      - name: Build PS Vita VPK in Official VitaSDK Container
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            vitasdk/vitasdk:latest \
+            sh -euxc '
+              if ! command -v cmake >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1; then
+                if command -v apk >/dev/null 2>&1; then
+                  apk add --no-cache bash cmake make ninja python3 git curl xz tar
+                elif command -v apt-get >/dev/null 2>&1; then
+                  apt-get update && apt-get install -y --no-install-recommends cmake make ninja-build python3 git curl xz-utils
+                fi
+              fi
+
+              export VITASDK="${VITASDK:-/usr/local/vitasdk}"
+              export PATH="$VITASDK/bin:$PATH"
+
+              if [ ! -f "$VITASDK/arm-vita-eabi/include/vita2d.h" ]; then
+                if command -v vdpm >/dev/null 2>&1; then
+                  vdpm zlib libpng libjpeg-turbo freetype vita2d
+                else
+                  git clone --depth=1 https://github.com/vitasdk/vdpm /tmp/vdpm
+                  (cd /tmp/vdpm && ./vdpm zlib libpng libjpeg-turbo freetype vita2d)
+                fi
+              fi
+
+              cmake -S port -B build-vita \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake"
+              cmake --build build-vita --target rf3_game.vpk-vpk -j"$(nproc)"
+
+              chown -R "'"$(id -u):$(id -g)"'" build-vita port/app/js_includes.h port/app/game_scripts.h || true
+            '
+
+      - name: Package & Audit Versioned VPK
+        env:
+          VPK_NAME: ${{ steps.meta.outputs.vpk_name }}
+          REL_VER: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp -f build-vita/rf3_game.vpk "dist/${VPK_NAME}"
+
+          python3 - <<'PY'
+          import os
+          import zipfile
+
+          vpk_path = os.path.join("dist", os.environ["VPK_NAME"])
+          assert os.path.isfile(vpk_path), f"Missing VPK: {vpk_path}"
+          size = os.path.getsize(vpk_path)
+          assert size > 4_000_000, f"Unexpectedly small VPK: {size} bytes"
+
+          bad_names = {".DS_Store", "Thumbs.db", "desktop.ini"}
+          with zipfile.ZipFile(vpk_path, "r") as zf:
+              names = zf.namelist()
+              assert "eboot.bin" in names, "Missing eboot.bin in VPK"
+              assert "sce_sys/param.sfo" in names, "Missing sce_sys/param.sfo in VPK"
+              assert "assets/font_atlas.bin" in names, "Missing assets/font_atlas.bin in VPK"
+              assert "assets/phaser.js" in names, "Missing assets/phaser.js in VPK"
+              assert len(names) >= 300, f"Expected >= 300 entries in VPK, found {len(names)}"
+
+              for entry in names:
+                  base = os.path.basename(entry)
+                  assert base not in bad_names and not base.startswith("._"), f"Junk file in VPK: {entry}"
+
+              sfo = zf.read("sce_sys/param.sfo")
+              assert b"RF3PORT01" in sfo, "Title ID RF3PORT01 missing from param.sfo"
+
+          print(f"VPK audit passed: {vpk_path} ({size:,} bytes, {len(names)} entries)")
+          PY
+
+          (cd dist && sha256sum "${VPK_NAME}" > "${VPK_NAME}.sha256")
+          cat "dist/${VPK_NAME}.sha256"
+
+      - name: Upload VPK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RogueFable3-PSVita-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/${{ steps.meta.outputs.vpk_name }}
+            dist/${{ steps.meta.outputs.vpk_name }}.sha256
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "Rogue Fable III PS Vita 中文移植版 ${{ steps.meta.outputs.tag }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## Rogue Fable III（《盗贼寓言 III》）PS Vita 中文移植版 `${{ steps.meta.outputs.tag }}`
+
+            ### 安装包信息
+            - **安装包文件**：`${{ steps.meta.outputs.vpk_name }}`
+            - **校验文件**：`${{ steps.meta.outputs.vpk_name }}.sha256`
+            - **Title ID**：`RF3PORT01`
+            - **存档与缓存路径**：`ux0:data/RogueFable3/`
+
+            ### 安装说明
+            1. 将 `${{ steps.meta.outputs.vpk_name }}` 传输至已变革（HENkaku / Enso）的 PS Vita 或 PS TV。
+            2. 打开 **VitaShell** 选中该 `.vpk` 文件按 `×`（或系统确认键）完成安装（内置预编译 `SceGxm` 着色器，**无需**额外部署 `libshacccg.suprx`）。
+            3. 首次启动会自动在 `ux0:data/RogueFable3/jsbc.bin` 生成字节码缓存，后续冷启动秒进主菜单。
+          files: |
+            dist/${{ steps.meta.outputs.vpk_name }}
+            dist/${{ steps.meta.outputs.vpk_name }}.sha256
