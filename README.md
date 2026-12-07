@@ -1,14 +1,17 @@
-# Rogue Fable III（《盗贼寓言 III》）— PS Vita 原生中文移植版
+# Rogue Fable III 《盗贼寓言 III》— PS Vita 原生中文移植版
 
 <p align="center">
   <img src="docs/screenshots/main-menu.png" alt="Rogue Fable III PS Vita 主菜单" width="780" />
 </p>
 
 <p align="center">
-  <b>Title ID</b>: <code>RF3PORT01</code> &nbsp;|&nbsp;
-  <b>原生分辨率</b>: <code>960×544</code> &nbsp;|&nbsp;
-  <b>渲染后端</b>: <code>vita2d / SceGxm</code> &nbsp;|&nbsp;
-  <b>JS 引擎</b>: <code>QuickJS-ng</code>
+  <a href="https://github.com/KoWming/RogueFable3-PSVita/actions/workflows/release-vpk.yml"><img src="https://github.com/KoWming/RogueFable3-PSVita/actions/workflows/release-vpk.yml/badge.svg" alt="Build and Release PS Vita VPK"></a>
+  <a href="https://github.com/KoWming/RogueFable3-PSVita/releases/latest"><img src="https://img.shields.io/github/v/release/KoWming/RogueFable3-PSVita?label=Latest%20VPK" alt="Latest VPK"></a>
+  <img src="https://img.shields.io/badge/Platform-PS%20Vita%20(HENkaku%20%2F%20Vita3K)-00439C?logo=playstationvita&logoColor=white" alt="Platform: PS Vita">
+  <img src="https://img.shields.io/badge/Title%20ID-RF3PORT01-246643" alt="Title ID: RF3PORT01">
+  <img src="https://img.shields.io/badge/%E5%8E%9F%E7%94%9F%E5%88%86%E8%BE%A8%E7%8E%87-960%C3%97544-007EC6" alt="原生分辨率: 960×544">
+  <img src="https://img.shields.io/badge/%E6%B8%B2%E6%9F%93%E5%90%8E%E7%AB%AF-vita2d%20%2F%20SceGxm-5C4EE5" alt="渲染后端: vita2d / SceGxm">
+  <img src="https://img.shields.io/badge/JS%20%E5%BC%95%E6%93%8E-QuickJS--ng-E05D44" alt="JS 引擎: QuickJS-ng">
 </p>
 
 本项目为经典传统 Roguelike 地牢探索游戏 **《Rogue Fable III》（盗贼寓言 III）** 的 **PlayStation Vita 原生中文移植版**。项目在不改动原版 114 个核心玩法脚本逻辑的前提下，通过 C11 原生宿主运行时（`QuickJS-ng` + 定制 `Phaser 2` 硬件渲染适配层 + `vita2d`/`SceGxm` 批处理管线 + 预烘焙中文字形图集 + C 原生寻路/视野加速内核），实现了 PS Vita 掌机原生满屏运行、完整实体按键与触屏双模操控以及即装即玩体验。
